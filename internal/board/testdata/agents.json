@@ -1,0 +1,15 @@
+[
+  {
+    "id": "aaaaaaaa-0000-4000-8000-000000000001",
+    "name": "Coder",
+    "status": "idle",
+    "model": "m",
+    "skills": [],
+    "mcp_config": null
+  },
+  {
+    "id": "aaaaaaaa-0000-4000-8000-000000000002",
+    "name": "Lead",
+    "status": "idle"
+  }
+]

@@ -1,0 +1,53 @@
+[
+  {
+    "author_id": "aaaaaaaa-0000-4000-8000-000000000002",
+    "author_type": "agent",
+    "content": "write warm task env overlay",
+    "content_truncated": false,
+    "created_at": "2027-01-01T10:11:42Z",
+    "id": "ffffffff-0000-4000-8000-000000000001",
+    "revision": 1,
+    "type": "system"
+  },
+  {
+    "author_id": "aaaaaaaa-0000-4000-8000-000000000002",
+    "author_type": "agent",
+    "content": "This is the plan: step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step step ",
+    "created_at": "2027-01-01T10:14:00Z",
+    "id": "ffffffff-0000-4000-8000-000000000002",
+    "revision": 1,
+    "type": "comment"
+  },
+  {
+    "author_id": "bbbbbbbb-0000-4000-8000-000000000001",
+    "author_type": "member",
+    "content": "@Lead Thanks for the plan.\n\nPlease revise it.",
+    "created_at": "2027-01-01T10:22:03Z",
+    "id": "ffffffff-0000-4000-8000-000000000003",
+    "revision": 1,
+    "type": "comment"
+  },
+  {
+    "author_id": "aaaaaaaa-0000-4000-8000-000000000002",
+    "author_type": "agent",
+    "content": "Revised plan.",
+    "created_at": "2027-01-01T10:23:13Z",
+    "id": "ffffffff-0000-4000-8000-000000000004",
+    "parent_id": "ffffffff-0000-4000-8000-000000000003",
+    "question_answer_comment_id": "ffffffff-0000-4000-8000-000000000005",
+    "question_answered_at": "2027-01-01T11:21:22Z",
+    "revision": 2,
+    "type": "comment",
+    "updated_at": "2027-01-01T11:21:22Z"
+  },
+  {
+    "author_id": "99999999-0000-4000-8000-000000000000",
+    "author_type": "member",
+    "content": "Answered the question: start as planned.",
+    "created_at": "2027-01-01T11:21:22Z",
+    "id": "ffffffff-0000-4000-8000-000000000005",
+    "parent_id": "ffffffff-0000-4000-8000-000000000004",
+    "revision": 1,
+    "type": "comment"
+  }
+]

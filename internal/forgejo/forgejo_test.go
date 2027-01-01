@@ -60,8 +60,8 @@ func newFake(t *testing.T) (*Client, *fake) {
 		"repos/owner/app/actions/jobs/101":      "job_101.json",
 		"repos/owner/app/actions/jobs/101/logs": "job_101.log",
 		"repos/owner/app/actions/runs?head_sha=1111111111111111111111111111111111111111&limit=50&page=1": "runs_sha.json",
-		"repos/owner/app/commits/1111111111111111111111111111111111111111/status":                         "status.json",
-		"repos/owner/app/pulls/4/reviews":  "reviews.json",
+		"repos/owner/app/commits/1111111111111111111111111111111111111111/status":                        "status.json",
+		"repos/owner/app/pulls/4/reviews":   "reviews.json",
 		"repos/owner/app/issues/4/comments": "comments.json",
 	}}
 	return New("https://git.example.org", "secret-token", &http.Client{Transport: f}), f
