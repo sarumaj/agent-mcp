@@ -201,3 +201,26 @@ func contains(list []string, s string) bool {
 	}
 	return false
 }
+
+// redirector answers every request with a redirect to another host.
+type redirector struct{ hosts []string }
+
+func (r *redirector) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.hosts = append(r.hosts, req.URL.Host)
+	rec := httptest.NewRecorder()
+	rec.Header().Set("Location", "https://evil.git.example.org/steal")
+	rec.WriteHeader(http.StatusFound)
+	return rec.Result(), nil
+}
+
+func TestNoRedirects(t *testing.T) {
+	rt := &redirector{}
+	c := New("https://git.example.org", "secret-token", &http.Client{Transport: rt})
+	err := c.PRStatus(context.Background(), "owner/app", 4, 0, text.NewBuilder(1024))
+	if err == nil || !strings.Contains(err.Error(), "redirect, not followed") {
+		t.Errorf("err = %v", err)
+	}
+	if len(rt.hosts) != 1 || rt.hosts[0] != "git.example.org" {
+		t.Errorf("requests went to %v", rt.hosts)
+	}
+}

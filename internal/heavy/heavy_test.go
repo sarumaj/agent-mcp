@@ -129,6 +129,7 @@ func TestSplit(t *testing.T) {
 		`go test ./... -run 'TestA|TestB'`: `go|test|./...|-run|TestA|TestB`,
 		`echo "a \"b\"" c\ d ''`:           `echo|a "b"|c d|`,
 		`make -C dir~x`:                    `make|-C|dir~x`,
+		`grep "a\.b\$" x`:                  `grep|a\.b$|x`,
 	} {
 		got, err := Split(in)
 		if err != nil || strings.Join(got, "|") != want {
@@ -139,5 +140,48 @@ func TestSplit(t *testing.T) {
 		if _, err := Split(in); err == nil {
 			t.Errorf("Split(%q) accepted", in)
 		}
+	}
+}
+
+func TestRunStopsLeftovers(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	// The command exits at once and leaves a child behind that ignores SIGTERM.
+	res, err := Run(context.Background(), Request{
+		Argv: []string{"sh", "-c", `(trap "" TERM; exec sleep 60) >/dev/null 2>&1 & echo $! > ` + pidFile},
+		Cwd:  dir,
+	})
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	data, _ := os.ReadFile(pidFile)
+	pid := 0
+	for _, c := range strings.TrimSpace(string(data)) {
+		pid = pid*10 + int(c-'0')
+	}
+	time.Sleep(200 * time.Millisecond)
+	if pid == 0 || syscall.Kill(pid, 0) == nil {
+		t.Errorf("the left child %d still runs", pid)
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+}
+
+func TestEnvironDropsToken(t *testing.T) {
+	t.Setenv("FORGEJO_TOKEN", "x")
+	for _, kv := range Environ() {
+		if strings.HasPrefix(kv, "FORGEJO_TOKEN=") {
+			t.Error("FORGEJO_TOKEN is passed on")
+		}
+	}
+}
+
+func TestLockIsNoFIFO(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "lock")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skip(err)
+	}
+	_, err := Run(context.Background(), Request{Argv: []string{"true"}, Cwd: t.TempDir(), Lock: fifo, Wait: time.Second})
+	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("err = %v", err)
 	}
 }

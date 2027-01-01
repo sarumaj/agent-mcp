@@ -3,7 +3,6 @@
 package forgejo
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -188,7 +187,11 @@ func (c *Client) writeJob(ctx context.Context, repo string, r Run, jobID int64, 
 		return err
 	}
 	defer func() { _ = body.Close() }()
-	tail, total, inStep := TailLog(io.LimitReader(body, maxLogBytes), from, to, lines)
+	lr := &io.LimitedReader{R: body, N: maxLogBytes}
+	tail, total, inStep := TailLog(lr, from, to, lines)
+	if lr.N <= 0 {
+		w.Printf("(the log is longer than %d MiB: read up to there)\n", maxLogBytes>>20)
+	}
 	if step != nil && inStep == 0 {
 		// No line carries a time inside the step: fall back to the end of the job's log.
 		w.WriteString("(no log line in the step's time window; the end of the job's log)\n")
@@ -239,12 +242,9 @@ func TailLog(r io.Reader, from, to time.Time, n int) (tail []string, total, inSt
 	}
 	stepRing := newRing(n)
 	allRing := newRing(n)
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	allTotal := 0
 	var last time.Time
-	for sc.Scan() {
-		raw := sc.Text()
+	_ = text.Lines(r, 4<<10, func(raw string) {
 		ts, rest := splitTime(raw)
 		if !ts.IsZero() {
 			last = ts
@@ -256,7 +256,7 @@ func TailLog(r io.Reader, from, to time.Time, n int) (tail []string, total, inSt
 			inStep++
 			stepRing.add(line)
 		}
-	}
+	})
 	if window && inStep > 0 {
 		return stepRing.lines(), inStep, inStep
 	}

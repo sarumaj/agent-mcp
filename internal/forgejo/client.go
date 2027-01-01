@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"git.ciepiela.org/dawid/agent-mcp/internal/text"
 )
 
 // maxJSON caps a JSON response read into memory.
@@ -33,7 +35,11 @@ func New(base, token string, hc *http.Client) *Client {
 	if hc == nil {
 		hc = &http.Client{Timeout: 60 * time.Second}
 	}
-	return &Client{base: strings.TrimRight(base, "/"), token: token, http: hc}
+	// Redirects are not followed: the token goes to the configured instance alone (Go keeps
+	// the header for a subdomain, or from https to http on the same host).
+	own := *hc
+	own.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Client{base: strings.TrimRight(base, "/"), token: token, http: &own}
 }
 
 // Configured reports whether an instance URL is set.
@@ -47,7 +53,7 @@ func (c *Client) splitRepo(repo string) (string, error) {
 	repo = strings.TrimPrefix(repo, c.base+"/")
 	repo = strings.TrimSuffix(strings.TrimSuffix(repo, "/"), ".git")
 	if !repoPattern.MatchString(repo) || strings.Contains(repo, "..") {
-		return "", fmt.Errorf("repo %q is not owner/name", repo)
+		return "", fmt.Errorf("repo %q is not owner/name", text.Cut(repo, 100))
 	}
 	return repo, nil
 }
@@ -64,6 +70,9 @@ func (e *APIError) Error() string {
 		return fmt.Sprintf("forgejo: %s: 401 unauthorized (check the token)", e.Path)
 	case http.StatusNotFound:
 		return fmt.Sprintf("forgejo: %s: 404 not found (or no access)", e.Path)
+	}
+	if e.Status/100 == 3 {
+		return fmt.Sprintf("forgejo: %s: HTTP %d redirect, not followed (check FORGEJO_URL)", e.Path, e.Status)
 	}
 	return fmt.Sprintf("forgejo: %s: HTTP %d", e.Path, e.Status)
 }

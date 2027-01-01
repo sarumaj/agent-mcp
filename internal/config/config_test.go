@@ -92,7 +92,12 @@ func TestErrorsNameNoSecret(t *testing.T) {
 	if _, err := Load(envOf(map[string]string{"AGENT_MCP_CONFIG": filepath.Join(dir, "missing.json")})); err == nil {
 		t.Error("a missing explicit config file was accepted")
 	}
-	if _, err := Load(envOf(map[string]string{"FORGEJO_URL": "ftp://x"})); err == nil {
-		t.Error("a non-http URL was accepted")
+	for _, u := range []string{"ftp://x", "https://user:pw@git.example.org", "https://git.example.org/?a=b"} {
+		if _, err := Load(envOf(map[string]string{"FORGEJO_URL": u})); err == nil || strings.Contains(err.Error(), "pw") {
+			t.Errorf("%s: err = %v", u, err)
+		}
+	}
+	if _, err := Load(envOf(map[string]string{"FORGEJO_URL": "http://git.example.org", "FORGEJO_TOKEN": "t"})); err == nil {
+		t.Error("a token over http was accepted")
 	}
 }

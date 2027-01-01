@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"sort"
@@ -60,6 +61,7 @@ func ExecRunner(bin, workspace string) Runner {
 		var stdout, stderr capped
 		stdout.max, stderr.max = maxOutput, 4096
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		cmd.Env = environ()
 		if err := cmd.Run(); err != nil {
 			msg := text.OneLine(stderr.b.String(), 300)
 			if msg == "" {
@@ -72,6 +74,18 @@ func ExecRunner(bin, workspace string) Runner {
 		}
 		return stdout.b.Bytes(), nil
 	}
+}
+
+// environ is the server's environment without FORGEJO_TOKEN: multica needs its own sign-in,
+// not the server's Forgejo token.
+func environ() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "FORGEJO_TOKEN=") {
+			env = append(env, kv)
+		}
+	}
+	return env
 }
 
 type capped struct {
@@ -164,7 +178,8 @@ func (b *Board) Context(ctx context.Context, id string, comments int, w *text.Bu
 		return err
 	}
 	var is issue
-	if err := json.Unmarshal(out, &is); err != nil || is.ID == "" {
+	// The id goes back into multica's arguments: only a UUID, never something flag-shaped.
+	if err := json.Unmarshal(out, &is); err != nil || !uuidPattern.MatchString(is.ID) {
 		return errors.New("multica issue get: unexpected output")
 	}
 	names := b.lookupNames(ctx)
@@ -183,7 +198,7 @@ func (b *Board) Context(ctx context.Context, id string, comments int, w *text.Bu
 		}
 		w.Printf("labels: %s\n", strings.Join(l, ", "))
 	}
-	if is.ParentID != nil && *is.ParentID != "" {
+	if is.ParentID != nil && uuidPattern.MatchString(*is.ParentID) {
 		parent := *is.ParentID
 		if out, err := b.run(ctx, "issue", "get", parent, "--output", "json", "--fields", "identifier,title,status"); err == nil {
 			var p issue

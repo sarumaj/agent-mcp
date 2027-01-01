@@ -96,6 +96,20 @@ func TestRefresh(t *testing.T) {
 			t.Error("a symbolic link was indexed")
 		}
 	}
+	// Nor an intermediate directory link in a configured path.
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(outside, "rules"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "rules", "secret.md"), []byte("# S\n\nsecretword\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "docs")); err == nil {
+		y := New(dir, []string{"docs/rules"})
+		if _, total, _ := y.Search("secretword", 1); total != 0 {
+			t.Error("a file outside the checkout was indexed through a directory link")
+		}
+	}
 	if _, _, err := New("", nil).Search("x", 1); err == nil {
 		t.Error("no error without a directory")
 	}

@@ -5,7 +5,9 @@
 package text
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -69,7 +71,7 @@ func (w *Builder) Printf(format string, args ...any) {
 	w.WriteString(fmt.Sprintf(format, args...))
 }
 
-// WriteString appends s, as far as the cap allows.
+// WriteString appends s, as far as the cap allows (the closing note included in the cap).
 func (w *Builder) WriteString(s string) {
 	if w.dropped > 0 {
 		w.dropped += len(s)
@@ -80,18 +82,25 @@ func (w *Builder) WriteString(s string) {
 		w.b.WriteString(s)
 		return
 	}
+	// Past the cap: keep what fits beside the note, whole lines where it can.
+	room -= noteRoom
+	if room < 0 {
+		room = 0
+	}
 	keep := s[:room]
 	if i := strings.LastIndexByte(keep, '\n'); i >= 0 {
 		keep = keep[:i+1]
 	} else {
-		keep = Cut(keep, room)
-		if len(keep) > room {
-			keep = ""
+		for len(keep) > 0 && !utf8.RuneStart(s[len(keep)]) {
+			keep = keep[:len(keep)-1]
 		}
 	}
 	w.b.WriteString(keep)
 	w.dropped += len(s) - len(keep)
 }
+
+// noteRoom is kept free for the closing note once the cap is reached.
+const noteRoom = 80
 
 // Truncated reports whether anything was left out.
 func (w *Builder) Truncated() bool { return w.dropped > 0 }
@@ -106,4 +115,46 @@ func (w *Builder) String() string {
 		s += "\n"
 	}
 	return s + fmt.Sprintf("[truncated: %d more bytes left out (cap %d bytes)]\n", w.dropped, w.max)
+}
+
+// Lines reads r line by line and calls fn with each line cut to max bytes (the rest of a
+// longer line is skipped, never the lines after it). Each string is its own copy. It returns
+// the read error other than io.EOF.
+func Lines(r io.Reader, max int, fn func(string)) error {
+	br := bufio.NewReaderSize(r, 64<<10)
+	var cur []byte
+	long := false
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if len(cur) < max+4 {
+			n := min(len(chunk), max+4-len(cur))
+			cur = append(cur, chunk[:n]...)
+			if n < len(chunk) {
+				long = true
+			}
+		} else if len(chunk) > 0 {
+			long = true
+		}
+		switch {
+		case err == bufio.ErrBufferFull:
+			continue
+		case err != nil && len(cur) == 0:
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+		line := strings.TrimRight(string(cur), "\r\n")
+		if long || len(line) > max {
+			line = Cut(line, max)
+		}
+		fn(line)
+		cur, long = cur[:0], false
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
 }

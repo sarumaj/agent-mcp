@@ -9,9 +9,11 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -172,8 +174,16 @@ func (x *Index) Files() (files, sections int, err error) {
 
 type file struct {
 	rel  string
-	path string
+	size int64
 }
+
+// Budgets of the index: a checkout of notes is small; these only stop a mistake (a dump in
+// the wrong directory) from filling the memory.
+const (
+	maxFileBytes  = 2 << 20
+	maxTotalBytes = 32 << 20
+	maxFiles      = 5000
+)
 
 // refresh rebuilds the index when the set of files or a modification time changed; a walk
 // of a few hundred files is cheap, so it runs on every call (at most once a second).
@@ -186,7 +196,14 @@ func (x *Index) refresh() error {
 	if time.Since(x.built) < time.Second && x.sections != nil {
 		return nil
 	}
-	files, stamp, err := x.walk()
+	// Every walk and open goes through the root: nothing outside the checkout is read, even
+	// through a symbolic link or a file swapped for one.
+	root, err := os.OpenRoot(x.dir)
+	if err != nil {
+		return errors.New("the knowledge checkout (AGENT_KNOWLEDGE_DIR) cannot be opened")
+	}
+	defer func() { _ = root.Close() }()
+	files, stamp, err := x.walk(root)
 	if err != nil {
 		return err
 	}
@@ -196,7 +213,7 @@ func (x *Index) refresh() error {
 	}
 	var sections []*Section
 	for _, f := range files {
-		s, err := parse(f.path, f.rel)
+		s, err := parse(root, f.rel)
 		if err != nil {
 			return err
 		}
@@ -218,22 +235,17 @@ func (x *Index) refresh() error {
 	return nil
 }
 
-func (x *Index) walk() ([]file, string, error) {
-	root, err := filepath.Abs(x.dir)
-	if err != nil {
-		return nil, "", err
-	}
-	if st, err := os.Stat(root); err != nil || !st.IsDir() {
-		return nil, "", errors.New("the knowledge checkout (AGENT_KNOWLEDGE_DIR) is not a directory")
-	}
+func (x *Index) walk(root *os.Root) ([]file, string, error) {
+	fsys := root.FS()
 	var files []file
 	var stamp strings.Builder
+	var total int64
 	for _, p := range x.paths {
-		base := filepath.Join(root, filepath.FromSlash(p))
-		if rel, err := filepath.Rel(root, base); err != nil || strings.HasPrefix(rel, "..") {
+		base := path.Clean(strings.TrimPrefix(filepath.ToSlash(p), "/"))
+		if !fs.ValidPath(base) {
 			continue
 		}
-		err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
+		err := fs.WalkDir(fsys, base, func(name string, d fs.DirEntry, err error) error {
 			if err != nil {
 				if errors.Is(err, fs.ErrNotExist) {
 					return nil
@@ -241,41 +253,55 @@ func (x *Index) walk() ([]file, string, error) {
 				return err
 			}
 			if d.IsDir() {
-				if strings.HasPrefix(d.Name(), ".") && path != base {
-					return filepath.SkipDir
+				if strings.HasPrefix(d.Name(), ".") && name != base {
+					return fs.SkipDir
 				}
 				return nil
 			}
 			// Symbolic links are not followed: the index stays inside the checkout.
-			if !d.Type().IsRegular() || !strings.EqualFold(filepath.Ext(path), ".md") {
+			if !d.Type().IsRegular() || !strings.EqualFold(path.Ext(name), ".md") {
 				return nil
 			}
 			info, err := d.Info()
 			if err != nil {
 				return err
 			}
-			rel, _ := filepath.Rel(root, path)
-			files = append(files, file{rel: filepath.ToSlash(rel), path: path})
-			fmt.Fprintf(&stamp, "%s %d %d\n", rel, info.Size(), info.ModTime().UnixNano())
+			if info.Size() > maxFileBytes || total+info.Size() > maxTotalBytes || len(files) == maxFiles {
+				return nil
+			}
+			total += info.Size()
+			files = append(files, file{rel: name, size: info.Size()})
+			fmt.Fprintf(&stamp, "%s %d %d\n", name, info.Size(), info.ModTime().UnixNano())
 			return nil
 		})
 		if err != nil {
-			return nil, "", err
+			return nil, "", fmt.Errorf("knowledge checkout: %w", unwrapPath(err))
 		}
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].rel < files[j].rel })
 	return files, stamp.String(), nil
 }
 
+func unwrapPath(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return fmt.Errorf("%s: %w", pe.Path, pe.Err)
+	}
+	return err
+}
+
 // parse cuts a Markdown file into sections at its ATX headings (outside fenced code). YAML
 // front matter is skipped; its title, if any, names the text before the first heading.
-func parse(path, rel string) ([]*Section, error) {
-	fh, err := os.Open(path) // #nosec G304 -- a file found by the walk of the checkout
+func parse(root *os.Root, rel string) ([]*Section, error) {
+	fh, err := root.Open(rel)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("knowledge checkout: %w", unwrapPath(err))
 	}
 	defer func() { _ = fh.Close() }()
-	sc := bufio.NewScanner(fh)
+	if st, err := fh.Stat(); err != nil || !st.Mode().IsRegular() {
+		return nil, nil
+	}
+	sc := bufio.NewScanner(io.LimitReader(fh, maxFileBytes))
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 
 	var sections []*Section
@@ -349,8 +375,9 @@ func parse(path, rel string) ([]*Section, error) {
 		}
 		cur.Lines = append(cur.Lines, line)
 	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("%s: %w", rel, err)
+	if sc.Err() != nil {
+		// A line over 1 MiB: no notes file; it is left out rather than failing the index.
+		return nil, nil
 	}
 	flush(lineNo)
 	for _, s := range sections {
@@ -363,7 +390,7 @@ func parse(path, rel string) ([]*Section, error) {
 			}
 		}
 		// The heading path and the file name count twice more: they say what a section is about.
-		extra := tokens(s.Heading + " " + strings.TrimSuffix(filepath.Base(rel), ".md"))
+		extra := tokens(s.Heading + " " + strings.TrimSuffix(path.Base(rel), ".md"))
 		for i := 0; i < 2; i++ {
 			for _, t := range extra {
 				s.terms[t]++

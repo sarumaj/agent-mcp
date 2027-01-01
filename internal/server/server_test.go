@@ -178,3 +178,18 @@ func TestNoBackends(t *testing.T) {
 		t.Errorf("res=%+v err=%v", res, err)
 	}
 }
+
+func TestErrorsCappedAndSecretsRedacted(t *testing.T) {
+	d := deps(t)
+	d.Secrets = []string{"hello-secret"}
+	cs := connect(t, d)
+	ctx := context.Background()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "board_context", Arguments: map[string]any{"issue": strings.Repeat("x", 100000)}})
+	if err != nil || !res.IsError || len(res.Content[0].(*mcp.TextContent).Text) > errorCap {
+		t.Errorf("err=%v, %d bytes", err, len(res.Content[0].(*mcp.TextContent).Text))
+	}
+	res, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "heavy_run", Arguments: map[string]any{"argv": []string{"echo", "hello-secret"}, "cwd": t.TempDir()}})
+	if err != nil || strings.Contains(res.Content[0].(*mcp.TextContent).Text, "hello-secret") {
+		t.Errorf("the secret is in the answer: %v", res.Content[0].(*mcp.TextContent).Text)
+	}
+}

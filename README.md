@@ -52,7 +52,10 @@ settings per tool. Where no one should run commands through it, leave it out wit
 
 The lock is `flock(2)` on the file `STUDIO_HEAVY_LOCK` names, the lock `flock -w` takes, so
 runs of the tool and `flock "$STUDIO_HEAVY_LOCK" …` in a shell queue behind each other. Without
-the variable it runs at once and says so. On a timeout the command's process group is killed.
+the variable it runs at once and says so. The command gets the server's environment without
+`FORGEJO_TOKEN` (other credentials of the account stay readable to it, as in a shell). On a
+timeout or a cancel its process group is stopped (SIGTERM, then SIGKILL); processes the command
+left behind in its group are stopped when it ends, before the lock is released.
 
 ## Settings
 
@@ -72,7 +75,8 @@ The environment first, then an optional JSON file (`AGENT_MCP_CONFIG`, else
 | `AGENT_MCP_DISABLED_TOOLS` | `disabled_tools`       | none                                                  |
 
 `agent-mcp config` prints what it resolved, the token only as set or not. The token goes only
-to the configured Forgejo, as a header; errors and logs never name it.
+to the configured Forgejo, as a header, over https; redirects are not followed, and no answer,
+error or log carries it.
 
 ```json
 {

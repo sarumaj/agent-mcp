@@ -162,6 +162,10 @@ func (c *Config) resolveForgejo(token, keysFile string) error {
 		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
 			return errors.New("FORGEJO_URL is not an http(s) URL")
 		}
+		// No credentials, query or fragment in it: the URL is printed and logged.
+		if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return errors.New("FORGEJO_URL must be a plain base URL (no user, query or fragment)")
+		}
 		if token == "" {
 			token = hosts[u.Host]
 			if token != "" {
@@ -170,6 +174,9 @@ func (c *Config) resolveForgejo(token, keysFile string) error {
 		} else {
 			c.TokenSource = "FORGEJO_TOKEN" // #nosec G101 -- the variable's name, not a token
 		}
+	}
+	if token != "" && strings.HasPrefix(c.ForgejoURL, "http://") {
+		return errors.New("FORGEJO_URL is http: a token is sent over https only")
 	}
 	c.ForgejoToken = token
 	return nil

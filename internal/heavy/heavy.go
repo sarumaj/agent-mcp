@@ -9,7 +9,6 @@
 package heavy
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -50,6 +49,11 @@ type Request struct {
 	Lock    string // the lock file; empty runs without a lock
 }
 
+// Failed reports whether the run did not succeed: a non-zero exit, a timeout, a cancel.
+func (res *Result) Failed() bool {
+	return res.ExitCode != 0 || res.TimedOut || res.Cancelled || res.Err != nil
+}
+
 // Result is what heavy_run returns.
 type Result struct {
 	ExitCode   int
@@ -57,6 +61,7 @@ type Result struct {
 	Waited     time.Duration
 	LockNote   string
 	TimedOut   bool
+	Cancelled  bool
 	TotalLines int
 	Tail       []string
 	Matches    []string // lines that look like failures, before the tail
@@ -107,8 +112,12 @@ func Run(ctx context.Context, r Request) (*Result, error) {
 	defer cancel()
 	cmd := exec.Command(argv[0], argv[1:]...) // #nosec G204 -- running the caller's command is this tool's purpose
 	cmd.Dir = r.Cwd
+	cmd.Env = Environ()
 	cmd.Stdin = nil
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -134,15 +143,18 @@ func Run(ctx context.Context, r Request) (*Result, error) {
 	case waitErr = <-done:
 	case <-ctx.Done():
 		res.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
+		res.Cancelled = !res.TimedOut
 		// The whole process group: a test runner's children too.
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 		select {
 		case waitErr = <-done:
 		case <-time.After(10 * time.Second):
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			waitErr = <-done
+			waitErr = <-killGroup(cmd.Process.Pid, done)
 		}
 	}
+	// What is left of the group (children the command left behind, or ones that ignored
+	// SIGTERM) does not outlive the run, so that the lock is not released under it.
+	killLeftovers(cmd.Process.Pid)
 	// A child that escaped the group may hold the pipe open: do not wait for it forever.
 	go func() { time.Sleep(5 * time.Second); _ = pr.Close() }()
 	wg.Wait()
@@ -159,6 +171,42 @@ func Run(ctx context.Context, r Request) (*Result, error) {
 		}
 	}
 	return res, nil
+}
+
+// killGroup sends SIGKILL to the process group and waits for the leader.
+func killGroup(pgid int, done <-chan error) <-chan error {
+	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	return done
+}
+
+// killLeftovers ends the process group's remaining members: SIGTERM, then SIGKILL after a
+// grace of at most five seconds. A group that is gone already is no error.
+func killLeftovers(pgid int) {
+	if syscall.Kill(-pgid, 0) != nil {
+		return
+	}
+	_ = syscall.Kill(-pgid, syscall.SIGTERM)
+	for i := 0; i < 50; i++ {
+		time.Sleep(100 * time.Millisecond)
+		if syscall.Kill(-pgid, 0) != nil {
+			return
+		}
+	}
+	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+}
+
+// Environ is the server's environment without the variables that carry its own secrets
+// (FORGEJO_TOKEN): the commands it runs get what a shell of the account has, not the token
+// the server was given.
+func Environ() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "FORGEJO_TOKEN=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return env
 }
 
 func unwrapExec(err error) error {
@@ -189,8 +237,9 @@ func (r Request) argv() ([]string, error) {
 	return Split(r.Command)
 }
 
-// Split cuts a command line into words: spaces separate, single quotes keep everything,
-// double quotes keep all but \" and \\, a backslash outside quotes keeps the next character.
+// Split cuts a command line into words as a shell would, without expanding anything: spaces
+// separate, single quotes keep everything, in double quotes a backslash escapes only " \ $ `
+// and a newline, outside quotes it keeps the next character.
 // Shell operators are refused, not run: they would need shell=true.
 func Split(s string) ([]string, error) {
 	var words []string
@@ -201,6 +250,10 @@ func Split(s string) ([]string, error) {
 	for _, c := range s {
 		switch {
 		case esc:
+			// In double quotes a backslash escapes only what a shell lets it escape.
+			if quote == '"' && !strings.ContainsRune("\"\\$`\n", c) {
+				cur.WriteRune('\\')
+			}
 			cur.WriteRune(c)
 			esc = false
 		case quote == '\'':
@@ -249,17 +302,26 @@ func Split(s string) ([]string, error) {
 
 // acquire takes an exclusive flock(2) on path, polling until wait is over or ctx is done.
 func acquire(ctx context.Context, path string, wait time.Duration) (func(), time.Duration, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE, 0o644) // #nosec G302 G304 -- a lock file shared with other accounts' flock
+	start := time.Now()
+	deadline := start.Add(wait)
+	// O_NONBLOCK: a FIFO in the lock's place must not hang the open.
+	f, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE|syscall.O_NONBLOCK, 0o644) // #nosec G302 G304 -- a lock file shared with other accounts' flock
 	if err != nil {
-		f, err = os.Open(path) // #nosec G304 -- the configured lock file
+		f, err = os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) // #nosec G304 -- the configured lock file
 		if err != nil {
 			return nil, 0, fmt.Errorf("lock file %s: %w", path, unwrapPath(err))
 		}
 	}
-	start := time.Now()
-	deadline := start.Add(wait)
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, 0, fmt.Errorf("lock file %s is not a regular file", path)
+	}
 	delay := 200 * time.Millisecond
 	for {
+		if err := ctx.Err(); err != nil {
+			_ = f.Close()
+			return nil, time.Since(start), err
+		}
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
 			return func() { _ = f.Close() }, time.Since(start), nil
@@ -268,15 +330,14 @@ func acquire(ctx context.Context, path string, wait time.Duration) (func(), time
 			_ = f.Close()
 			return nil, time.Since(start), fmt.Errorf("lock %s: %w", path, err)
 		}
-		if time.Now().After(deadline) {
+		left := time.Until(deadline)
+		if left <= 0 {
 			_ = f.Close()
 			return nil, time.Since(start), fmt.Errorf("the lock %s stayed busy for %s: another heavy run holds it; try again later", path, wait.Round(time.Second))
 		}
 		select {
 		case <-ctx.Done():
-			_ = f.Close()
-			return nil, time.Since(start), ctx.Err()
-		case <-time.After(delay):
+		case <-time.After(min(delay, left)):
 		}
 		if delay < 2*time.Second {
 			delay *= 2
@@ -299,25 +360,19 @@ var failure = regexp.MustCompile(`(?i)(^--- FAIL|^FAIL\b|^panic:|\bERROR\b|\berr
 // collect reads the combined output line by line: the last lines, and the failure-looking
 // lines before them (the first maxMatches).
 func collect(r io.Reader, res *Result) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	ring := make([]string, tailLines)
 	n := 0
 	var matches []string
 	var matchAt []int
-	for sc.Scan() {
-		line := text.Cut(strings.TrimRight(text.StripANSI(sc.Text()), " \t"), lineBytes)
+	_ = text.Lines(r, 4<<10, func(raw string) {
+		line := text.Cut(strings.TrimRight(text.StripANSI(raw), " \t"), lineBytes)
 		ring[n%tailLines] = line
 		if len(matches) < maxMatches && failure.MatchString(line) {
 			matches = append(matches, line)
 			matchAt = append(matchAt, n)
 		}
 		n++
-	}
-	if sc.Err() != nil {
-		// A line past the scanner's buffer: read on without it.
-		_, _ = io.Copy(io.Discard, r)
-	}
+	})
 	res.TotalLines = n
 	first := n - tailLines
 	if first < 0 {
@@ -337,7 +392,10 @@ func collect(r io.Reader, res *Result) {
 func (res *Result) Format(w *text.Builder) {
 	status := fmt.Sprintf("exit %d", res.ExitCode)
 	if res.TimedOut {
-		status += " (timed out, process group killed)"
+		status += " (timed out: the process group was stopped)"
+	}
+	if res.Cancelled {
+		status += " (cancelled: the process group was stopped)"
 	}
 	if res.Err != nil {
 		status += fmt.Sprintf(" (%v)", res.Err)

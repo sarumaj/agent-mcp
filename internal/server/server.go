@@ -38,6 +38,8 @@ type Deps struct {
 	Board     *board.Board
 	HeavyLock string
 	Disabled  map[string]bool
+	// Secrets never appear in an answer (the Forgejo token).
+	Secrets []string
 }
 
 // FromConfig builds the backends of a configuration.
@@ -52,6 +54,7 @@ func FromConfig(c *config.Config) Deps {
 		Board:     board.New(board.ExecRunner(c.MulticaBin, c.MulticaWorkspaceID)),
 		HeavyLock: c.HeavyLock,
 		Disabled:  c.Disabled,
+		Secrets:   []string{c.ForgejoToken},
 	}
 }
 
@@ -75,48 +78,48 @@ func New(version string, d Deps) *mcp.Server {
 			Description: "Search the knowledge checkout (house rules, tool references) and return only the " +
 				"best matching sections: file, heading, line range and a short excerpt. Follow up with " +
 				"knowledge_get for a section's full text."},
-			func(ctx context.Context, _ *mcp.CallToolRequest, in SearchIn) (*mcp.CallToolResult, any, error) {
+			guard(d.Secrets, func(ctx context.Context, _ *mcp.CallToolRequest, in SearchIn) (*mcp.CallToolResult, any, error) {
 				return d.search(in)
-			})
+			}))
 	}
 	if on("knowledge_get") {
 		mcp.AddTool(s, &mcp.Tool{Name: "knowledge_get", Annotations: readOnly,
 			Description: "Fetch one section of a knowledge file by its heading (or the whole file, capped, " +
 				"without a heading). file is the path knowledge_search shows, e.g. rules/testing.md."},
-			func(ctx context.Context, _ *mcp.CallToolRequest, in GetIn) (*mcp.CallToolResult, any, error) {
+			guard(d.Secrets, func(ctx context.Context, _ *mcp.CallToolRequest, in GetIn) (*mcp.CallToolResult, any, error) {
 				return d.get(in)
-			})
+			}))
 	}
 	if on("ci_failures") {
 		mcp.AddTool(s, &mcp.Tool{Name: "ci_failures", Annotations: remote,
 			Description: "Why CI failed: the latest Actions run of each workflow for a pull request's head " +
 				"(pr), one run (run_id), or else the default branch's head; for each failed job the " +
 				"failing step and the last lines of that step's log (ANSI stripped, capped)."},
-			func(ctx context.Context, _ *mcp.CallToolRequest, in CIIn) (*mcp.CallToolResult, any, error) {
+			guard(d.Secrets, func(ctx context.Context, _ *mcp.CallToolRequest, in CIIn) (*mcp.CallToolResult, any, error) {
 				w := text.NewBuilder(ciCap)
 				err := d.Forgejo.CIFailures(ctx, forgejo.CIOptions{Repo: in.Repo, PR: in.PR, RunID: in.RunID, Lines: in.Lines}, w)
 				return result(w, err)
-			})
+			}))
 	}
 	if on("pr_status") {
 		mcp.AddTool(s, &mcp.Tool{Name: "pr_status", Annotations: remote,
 			Description: "A pull request's state in one call: title, state, mergeable or conflicts, the head " +
 				"commit's checks, reviews and requested changes, the last comments (truncated), labels " +
 				"and the issues it names."},
-			func(ctx context.Context, _ *mcp.CallToolRequest, in PRIn) (*mcp.CallToolResult, any, error) {
+			guard(d.Secrets, func(ctx context.Context, _ *mcp.CallToolRequest, in PRIn) (*mcp.CallToolResult, any, error) {
 				w := text.NewBuilder(prCap)
 				return result(w, d.Forgejo.PRStatus(ctx, in.Repo, in.PR, in.Comments, w))
-			})
+			}))
 	}
 	if on("board_context") {
 		mcp.AddTool(s, &mcp.Tool{Name: "board_context", Annotations: remote,
 			Description: "A board (Multica) issue by key (ABC-123) or UUID: status, assignee, the description " +
 				"(truncated), sub-issues with their status, linked pull requests and recent comments. " +
 				"Read-only."},
-			func(ctx context.Context, _ *mcp.CallToolRequest, in BoardIn) (*mcp.CallToolResult, any, error) {
+			guard(d.Secrets, func(ctx context.Context, _ *mcp.CallToolRequest, in BoardIn) (*mcp.CallToolResult, any, error) {
 				w := text.NewBuilder(boardCap)
 				return result(w, d.Board.Context(ctx, in.Issue, in.Comments, w))
-			})
+			}))
 	}
 	if on("heavy_run") {
 		mcp.AddTool(s, &mcp.Tool{Name: "heavy_run",
@@ -126,9 +129,9 @@ func New(version string, d Deps) *mcp.Server {
 				"whether it waited, and the trimmed output (failure-looking lines and the last lines). " +
 				"Give argv (run as is, preferred) or command (split into words, no shell; shell=true " +
 				"runs it with sh -c). It runs as you would in a shell: approve it like a shell command."},
-			func(ctx context.Context, _ *mcp.CallToolRequest, in HeavyIn) (*mcp.CallToolResult, any, error) {
+			guard(d.Secrets, func(ctx context.Context, _ *mcp.CallToolRequest, in HeavyIn) (*mcp.CallToolResult, any, error) {
 				return d.heavy(ctx, in)
-			})
+			}))
 	}
 	return s
 }
@@ -223,7 +226,12 @@ func (d Deps) get(in GetIn) (*mcp.CallToolResult, any, error) {
 			w.WriteString("\n")
 		}
 		w.Printf("%s:%d-%d  %s\n", s.File, s.StartLine, s.EndLine, s.Heading)
-		w.WriteString(strings.Join(s.Lines, "\n") + "\n")
+		for _, l := range s.Lines {
+			w.WriteString(l + "\n")
+			if w.Truncated() {
+				break
+			}
+		}
 	}
 	return result(w, nil)
 }
@@ -244,7 +252,7 @@ func (d Deps) heavy(ctx context.Context, in HeavyIn) (*mcp.CallToolResult, any, 
 	w := text.NewBuilder(heavyCap)
 	res.Format(w)
 	r := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: w.String()}}}
-	r.IsError = res.ExitCode != 0
+	r.IsError = res.Failed()
 	return r, nil, nil
 }
 
@@ -253,6 +261,38 @@ func result(w *text.Builder, err error) (*mcp.CallToolResult, any, error) {
 		return nil, nil, err
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: w.String()}}}, nil, nil
+}
+
+// errorCap bounds an error's text: errors may quote an argument.
+const errorCap = 2 << 10
+
+// guard wraps a handler: an error becomes a capped error result, and no answer carries one of
+// secrets (the Forgejo token), whatever a log or a comment quoted.
+func guard[In any](secrets []string, h mcp.ToolHandlerFor[In, any]) mcp.ToolHandlerFor[In, any] {
+	return func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
+		res, out, err := h(ctx, req, in)
+		if err != nil {
+			res = &mcp.CallToolResult{IsError: true,
+				Content: []mcp.Content{&mcp.TextContent{Text: text.Cut(err.Error(), errorCap)}}}
+		}
+		if res != nil {
+			for _, c := range res.Content {
+				if tc, ok := c.(*mcp.TextContent); ok {
+					tc.Text = redact(tc.Text, secrets)
+				}
+			}
+		}
+		return res, out, nil
+	}
+}
+
+func redact(s string, secrets []string) string {
+	for _, v := range secrets {
+		if len(v) >= 8 {
+			s = strings.ReplaceAll(s, v, "[redacted]")
+		}
+	}
+	return s
 }
 
 func ptr[T any](v T) *T { return &v }
