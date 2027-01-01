@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+## 0.1.0 - 2027-01-01
+
 ### Added
 
 - the MCP server on stdio with the tools `knowledge_search`, `knowledge_get`, `ci_failures`, `pr_status`, `board_context` and `heavy_run`
