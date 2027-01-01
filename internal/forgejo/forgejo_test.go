@@ -130,7 +130,7 @@ func TestCIFailuresErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "404") || strings.Contains(err.Error(), "secret-token") {
 		t.Errorf("err = %v", err)
 	}
-	var none *Client = New("", "", nil)
+	none := New("", "", nil)
 	if err := none.CIFailures(context.Background(), CIOptions{Repo: "owner/app", PR: 1}, w); err == nil {
 		t.Error("no error without a URL")
 	}
