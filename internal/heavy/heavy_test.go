@@ -166,12 +166,19 @@ func TestRunStopsLeftovers(t *testing.T) {
 	}
 }
 
-func TestEnvironDropsToken(t *testing.T) {
+func TestEnvironDropsTokens(t *testing.T) {
 	t.Setenv("FORGEJO_TOKEN", "x")
+	t.Setenv("MULTICA_TOKEN", "y")
+	t.Setenv("AGENT_MCP_KEPT", "z")
+	kept := false
 	for _, kv := range Environ() {
-		if strings.HasPrefix(kv, "FORGEJO_TOKEN=") {
-			t.Error("FORGEJO_TOKEN is passed on")
+		if strings.HasPrefix(kv, "FORGEJO_TOKEN=") || strings.HasPrefix(kv, "MULTICA_TOKEN=") {
+			t.Errorf("%s is passed on", strings.SplitN(kv, "=", 2)[0])
 		}
+		kept = kept || kv == "AGENT_MCP_KEPT=z"
+	}
+	if !kept {
+		t.Error("another variable is dropped")
 	}
 }
 

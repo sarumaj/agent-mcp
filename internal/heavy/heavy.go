@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -195,13 +196,17 @@ func killLeftovers(pgid int) {
 	_ = syscall.Kill(-pgid, syscall.SIGKILL)
 }
 
+// secretVars are the variables that carry the server's own sign-ins: the Forgejo token and
+// the board's (a client may pass MULTICA_TOKEN on for board_context).
+var secretVars = []string{"FORGEJO_TOKEN=", "MULTICA_TOKEN="}
+
 // Environ is the server's environment without the variables that carry its own secrets
-// (FORGEJO_TOKEN): the commands it runs get what a shell of the account has, not the token
-// the server was given.
+// (secretVars): the commands it runs get what a shell of the account has, not the tokens the
+// server was given.
 func Environ() []string {
 	var env []string
 	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "FORGEJO_TOKEN=") {
+		if slices.ContainsFunc(secretVars, func(p string) bool { return strings.HasPrefix(kv, p) }) {
 			continue
 		}
 		env = append(env, kv)
