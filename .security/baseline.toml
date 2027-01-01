@@ -1,0 +1,4 @@
+# Findings of the security scan (dawid/ci-actions' security-scan) accepted after their triage:
+# each matches tool, rule and path (globs; * crosses directories) and says why it stays.
+# Anything else it finds fails CI. The first scan (gosec, gitleaks, 2027-01-01) found nothing
+# to accept: gosec's false positives carry a `#nosec` comment with the reason at the line.

@@ -1,0 +1,53 @@
+# A release of a tag (vX.Y.Z, tagged by the release bot with CHANGELOG.md from the Conventional
+# Commits since the last one): static binaries for linux/amd64 and linux/arm64 with checksums
+# attached to the tag's release.
+name: Release
+"on":
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag to release (vX.Y.Z)
+        type: string
+        required: true
+
+jobs:
+  release:
+    runs-on: docker
+    container: docker.io/library/golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50
+    timeout-minutes: 30
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GOTOOLCHAIN: local
+      GOMAXPROCS: "2"
+    steps:
+      - name: Check the tag
+        run: |
+          case "$TAG" in
+            v[0-9]*) ;;
+            *) echo "::error::$TAG is not a release tag"; exit 1 ;;
+          esac
+
+      - name: Check out the tag
+        run: |
+          git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          auth=$(printf 'ci:%s' "${{ github.token }}" | base64 -w0)
+          git -c http.extraHeader="Authorization: Basic $auth" fetch -q --tags origin
+          git checkout -q "refs/tags/$TAG"
+
+      - name: Test
+        run: go test -race ./...
+
+      - name: Build
+        run: |
+          scripts/dist.sh "$TAG"
+          tar -xzf dist/agent-mcp_*_linux_amd64.tar.gz -C /tmp
+          /tmp/agent-mcp_*_linux_amd64/agent-mcp version | grep -Fx "$TAG"
+
+      - name: Publish the release
+        env:
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          TOKEN: ${{ github.token }}
+        run: scripts/publish.sh
+
