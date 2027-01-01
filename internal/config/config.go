@@ -165,10 +165,10 @@ func (c *Config) resolveForgejo(token, keysFile string) error {
 		if token == "" {
 			token = hosts[u.Host]
 			if token != "" {
-				c.TokenSource = "fj keys file"
+				c.TokenSource = "fj keys file" // #nosec G101 -- where the token came from, not a token
 			}
 		} else {
-			c.TokenSource = "FORGEJO_TOKEN"
+			c.TokenSource = "FORGEJO_TOKEN" // #nosec G101 -- the variable's name, not a token
 		}
 	}
 	c.ForgejoToken = token

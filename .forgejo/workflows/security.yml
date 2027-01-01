@@ -1,0 +1,42 @@
+# The full security scan of the whole tree, nightly: findings of code that no change touched
+# (new rules, new advisories). The checks of changes scan only what changed (test.yml).
+name: Security
+"on":
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  go:
+    runs-on: docker
+    container: docker.io/library/golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: local
+      GOMAXPROCS: "2"
+    steps:
+      - name: Check out
+        run: &checkout |
+          git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          auth=$(printf 'ci:%s' "${{ github.token }}" | base64 -w0)
+          git -c http.extraHeader="Authorization: Basic $auth" fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+
+      - name: Security scan (Go)
+        uses: https://git.ciepiela.org/dawid/ci-actions/security-scan@main
+        with:
+          tools: gosec govulncheck
+          name: go
+
+  security:
+    runs-on: docker
+    container: docker.io/semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        run: *checkout
+
+      - name: Security scan
+        uses: https://git.ciepiela.org/dawid/ci-actions/security-scan@main
+        with:
+          tools: gitleaks semgrep

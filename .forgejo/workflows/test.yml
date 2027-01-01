@@ -1,0 +1,106 @@
+# The checks of every change: pushes to main and to renovate/all-patch, where Renovate's
+# patches merge from once this passes, and pull requests. Every tool and image is pinned to a
+# release (images also to their digest); Renovate raises the pins (renovate.json).
+name: Test
+enable-email-notifications: true
+"on":
+  push:
+    branches: [main, renovate/all-patch]
+  pull_request:
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: docker
+    container: docker.io/library/golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: local
+      GOMAXPROCS: "2"
+    steps:
+      - name: Check out
+        run: &checkout |
+          git init -q . && git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+          auth=$(printf 'ci:%s' "${{ github.token }}" | base64 -w0)
+          git -c http.extraHeader="Authorization: Basic $auth" fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+
+      - name: gofmt
+        run: test -z "$(gofmt -s -l .)" || { gofmt -s -d .; exit 1; }
+
+      - name: go mod tidy
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      # golangci-lint's standard linters include staticcheck.
+      - name: golangci-lint
+        run: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run --timeout 10m
+
+      - name: Tests
+        id: tests
+        run: go test -race -json -coverprofile=/tmp/cover.out ./... > /tmp/go-test.json
+
+      - name: Test report
+        if: always() && steps.tests.outcome != 'skipped'
+        uses: https://git.ciepiela.org/dawid/ci-actions/test-report@main
+        with:
+          go-test-json: /tmp/go-test.json
+          coverage: /tmp/cover.out
+
+      - name: Dependency scan
+        if: always() && github.event_name == 'pull_request'
+        uses: https://git.ciepiela.org/dawid/ci-actions/dependency-scan@main
+        with:
+          path: .
+
+      # gosec and govulncheck (the vulnerabilities the code calls), against the baseline.
+      - name: Security scan (Go)
+        if: always()
+        uses: https://git.ciepiela.org/dawid/ci-actions/security-scan@main
+        with:
+          tools: gosec govulncheck
+          name: go
+
+      - name: Release build
+        run: |
+          scripts/dist.sh "${GITHUB_SHA:0:7}"
+          (cd dist && sha256sum -c checksums.txt)
+          tar -xzf dist/agent-mcp_*_linux_amd64.tar.gz -C /tmp
+          /tmp/agent-mcp_*_linux_amd64/agent-mcp version
+          if ldd /tmp/agent-mcp_*_linux_amd64/agent-mcp; then echo "::error::not static"; exit 1; fi
+
+  # Secrets (gitleaks) and insecure patterns (Semgrep's security rules, offline) against the
+  # baseline in .security/baseline.toml.
+  security:
+    runs-on: docker
+    container: docker.io/semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        run: *checkout
+
+      - name: Security scan
+        uses: https://git.ciepiela.org/dawid/ci-actions/security-scan@main
+        with:
+          tools: gitleaks semgrep
+
+  docs:
+    runs-on: docker
+    container: docker.io/library/node:26.15.1-trixie@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        run: *checkout
+
+      - name: markdownlint
+        run: npx --yes markdownlint-cli2@0.25.0 "**/*.md" "#**/testdata/**"
+
+      - name: cspell
+        run: npx --yes cspell@10.7.0 --no-progress "**/*.md"

@@ -1,0 +1,34 @@
+{
+  "version": "0.2",
+  "language": "en,en-GB",
+  "words": [
+    "argv",
+    "BM25",
+    "ciepiela",
+    "cspell",
+    "dawid",
+    "forgejo",
+    "Forgejo",
+    "gofmt",
+    "golangci",
+    "gosec",
+    "govulncheck",
+    "gitleaks",
+    "markdownlint",
+    "multica",
+    "Multica",
+    "nosec",
+    "pylint",
+    "renovate",
+    "semgrep",
+    "Semgrep",
+    "staticcheck",
+    "stdio",
+    "testdata",
+    "trimpath"
+  ],
+  "ignorePaths": [
+    "LICENSE",
+    "go.sum"
+  ]
+}
