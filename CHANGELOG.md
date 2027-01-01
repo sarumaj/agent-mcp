@@ -8,6 +8,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Fixed
+
+- **release:** 0.1.0's release stopped at its tests and published no binaries: a test counted the stopped leftover of `heavy_run` as running (a zombie in CI's container). This is the first release with binaries.
+
 ## 0.1.0 - 2027-01-01
 
 ### Added
