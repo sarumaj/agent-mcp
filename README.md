@@ -54,8 +54,9 @@ The lock is `flock(2)` on the file `STUDIO_HEAVY_LOCK` names, the lock `flock -w
 runs of the tool and `flock "$STUDIO_HEAVY_LOCK" …` in a shell queue behind each other. Without
 the variable it runs at once and says so. The command gets the server's environment without
 `FORGEJO_TOKEN` and `MULTICA_TOKEN` (other credentials of the account stay readable to it, as in
-a shell). On a timeout or a cancel its process group is stopped (SIGTERM, then SIGKILL); processes the command
-left behind in its group are stopped when it ends, before the lock is released.
+a shell). On a timeout or a cancel its process group is stopped (SIGTERM, then SIGKILL);
+processes the command left behind in its group are stopped when it ends, before the lock is
+released.
 
 ## Settings
 
