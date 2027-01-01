@@ -3,7 +3,9 @@
 package heavy
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -159,11 +161,28 @@ func TestRunStopsLeftovers(t *testing.T) {
 	for _, c := range strings.TrimSpace(string(data)) {
 		pid = pid*10 + int(c-'0')
 	}
-	time.Sleep(200 * time.Millisecond)
-	if pid == 0 || syscall.Kill(pid, 0) == nil {
+	if pid == 0 || running(pid) {
 		t.Errorf("the left child %d still runs", pid)
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 	}
+}
+
+// running tells whether pid is alive, polling briefly. A zombie counts as stopped: in a
+// container whose PID 1 does not reap (as CI's), the killed orphan stays one, and
+// kill(pid, 0) still succeeds on it.
+func running(pid int) bool {
+	for i := 0; i < 20; i++ {
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil {
+			return false
+		}
+		// The state follows the command's closing parenthesis: "pid (comm) S ...".
+		if rest := stat[bytes.LastIndexByte(stat, ')')+1:]; len(rest) > 1 && rest[1] == 'Z' {
+			return false
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return true
 }
 
 func TestEnvironDropsTokens(t *testing.T) {
