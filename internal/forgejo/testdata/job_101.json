@@ -1,0 +1,116 @@
+{
+  "id": 101,
+  "run_id": 55,
+  "attempt": 1,
+  "handle": "00000000-0000-4000-8000-000000000001",
+  "repo_id": 7,
+  "owner_id": 3,
+  "name": "lint",
+  "html_url": "https://git.example.org/owner/app/actions/runs/12/jobs/0/attempt/1",
+  "needs": null,
+  "runs_on": [
+    "docker"
+  ],
+  "task_id": 900,
+  "status": "failure",
+  "steps": [
+    {
+      "number": 0,
+      "name": "Set up job",
+      "status": "success",
+      "started": "2027-01-01T13:10:40Z",
+      "stopped": "2027-01-01T13:11:11Z"
+    },
+    {
+      "number": 1,
+      "name": "Check out",
+      "status": "success",
+      "started": "2027-01-01T13:11:11Z",
+      "stopped": "2027-01-01T13:11:12Z"
+    },
+    {
+      "number": 2,
+      "name": "Install the tools and collections",
+      "status": "success",
+      "started": "2027-01-01T13:11:12Z",
+      "stopped": "2027-01-01T13:12:28Z"
+    },
+    {
+      "number": 3,
+      "name": "ansible-lint",
+      "status": "success",
+      "started": "2027-01-01T13:12:28Z",
+      "stopped": "2027-01-01T13:17:36Z"
+    },
+    {
+      "number": 4,
+      "name": "black",
+      "status": "success",
+      "started": "2027-01-01T13:17:36Z",
+      "stopped": "2027-01-01T13:17:50Z"
+    },
+    {
+      "number": 5,
+      "name": "pylint",
+      "status": "failure",
+      "started": "2027-01-01T13:17:50Z",
+      "stopped": "2027-01-01T13:21:50Z"
+    },
+    {
+      "number": 6,
+      "name": "pyright",
+      "status": "skipped",
+      "started": "2027-01-01T13:21:50Z",
+      "stopped": "2027-01-01T13:21:50Z"
+    },
+    {
+      "number": 7,
+      "name": "Pinned checksums",
+      "status": "skipped",
+      "started": "2027-01-01T13:21:50Z",
+      "stopped": "2027-01-01T13:21:50Z"
+    },
+    {
+      "number": 8,
+      "name": "The upload service's requirements.txt is up to date",
+      "status": "skipped",
+      "started": "2027-01-01T13:21:50Z",
+      "stopped": "2027-01-01T13:21:50Z"
+    },
+    {
+      "number": 9,
+      "name": "Install nginx and shellcheck",
+      "status": "skipped",
+      "started": "2027-01-01T13:21:50Z",
+      "stopped": "2027-01-01T13:21:50Z"
+    },
+    {
+      "number": 10,
+      "name": "shellcheck",
+      "status": "skipped",
+      "started": "2027-01-01T13:21:50Z",
+      "stopped": "2027-01-01T13:21:50Z"
+    },
+    {
+      "number": 11,
+      "name": "Unit tests",
+      "status": "skipped",
+      "started": "2027-01-01T13:21:50Z",
+      "stopped": "2027-01-01T13:21:50Z"
+    },
+    {
+      "number": 12,
+      "name": "Test report",
+      "status": "skipped",
+      "started": "2027-01-01T13:21:50Z",
+      "stopped": "2027-01-01T13:21:50Z"
+    },
+    {
+      "number": 13,
+      "name": "Complete job",
+      "status": "failure",
+      "started": "2027-01-01T13:21:50Z",
+      "stopped": "2027-01-01T13:21:54Z"
+    }
+  ]
+}
