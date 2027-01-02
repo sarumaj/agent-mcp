@@ -2,3 +2,9 @@
 # each matches tool, rule and path (globs; * crosses directories) and says why it stays.
 # Anything else it finds fails CI. The first scan (gosec, gitleaks, 2027-01-01) found nothing
 # to accept: gosec's false positives carry a `#nosec` comment with the reason at the line.
+
+[[accepted]]
+tool = "semgrep"
+rule = "yaml.github-actions.security.github-actions-mutable-action-tag"
+path = ".forgejo/workflows/*"
+reason = "dawid/ci-actions is the owner's own (managed by HomeLab's forgejo role): its workflows follow main"
